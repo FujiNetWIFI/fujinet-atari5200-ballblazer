@@ -1,0 +1,104 @@
+# Ballblazer (Atari 5200) -- FujiNet two-player netplay.
+#
+#   make                 the netplay image (build/bb_net.a52), SRV_HOST/SRV_PORT
+#   make verify-org      the 128K Super Cart wrapping alone plays as the 32K
+#   make reloc           the moved engine's source is the original, byte for
+#                        byte, and every relocated byte is accounted for
+#   make hook            local-only build + patch audit + cart rules
+#   make run-hook        the local-only build in a MAME window: must play as stock
+#   make profile         M0: the stock game's RAM and cart map (build/prof.txt)
+#   make relay           the C relay (server/c)
+
+SRV_HOST    ?= fujinet.online
+SRV_PORT    ?= 9802
+GAME_APPKEY ?= 43
+RIG_PORT    ?= 9898
+BUILD       := build
+CA65        ?= ca65
+LD65        ?= ld65
+PY          ?= python3
+ROM32       := $(BUILD)/bb32.bin
+
+SRCS := src/main.s src/bank.s src/boot.s src/defs.inc src/vars.inc src/bb.cfg \
+        src/ui/text.s src/netcode/mailbox.s src/netcode/session.s src/netcode/pump.s \
+        src/netcode/lockstep.s src/netcode/resync.s src/netcode/image.inc \
+        src/gen/simcells.inc \
+        tools/patches.py tools/build_rom.py tools/check_patch.py tools/checkrom.py
+
+.PHONY: all verify-org reloc hook run-hook profile relay clean FORCE
+all: $(BUILD)/bb_net.a52
+
+$(BUILD):
+	mkdir -p $@
+
+# The original, found in rom/ by its SHA-1 (any file name).
+$(ROM32): tools/romfile.py | $(BUILD)
+	$(PY) tools/romfile.py $@
+
+# The moved engine, generated from the ROM (never committed).
+$(BUILD)/engine.s: $(ROM32) tools/relocate.py tools/dis/engine.info
+	$(PY) tools/relocate.py $(ROM32) $@
+$(BUILD)/engine_stock.s: $(ROM32) tools/relocate.py tools/dis/engine.info
+	$(PY) tools/relocate.py $(ROM32) $@ --stock
+$(BUILD)/engine.o: $(BUILD)/engine.s
+	$(CA65) -g -o $@ $<
+
+# The server endpoint is baked in; regenerate only when it changes.
+$(BUILD)/srv_endpoint.inc: FORCE | $(BUILD)
+	@printf 'SRV_SPEC:       .byte "N:TCP://%s:%s/", 0\n' "$(SRV_HOST)" "$(SRV_PORT)" > $@.tmp
+	@cmp -s $@.tmp $@ || mv $@.tmp $@
+	@rm -f $@.tmp
+$(BUILD)/rig_endpoint.inc: FORCE | $(BUILD)
+	@printf 'SRV_SPEC:       .byte "N:TCP://127.0.0.1:%s/", 0\n' "$(RIG_PORT)" > $@.tmp
+	@cmp -s $@.tmp $@ || mv $@.tmp $@
+	@rm -f $@.tmp
+$(BUILD)/rig_dead_endpoint.inc: | $(BUILD)
+	@printf 'SRV_SPEC:       .byte "N:TCP://127.0.0.1:9/", 0\n' > $@
+FORCE:
+
+# build/<name>.a52 from the netcode assembled with that variant's flags
+# $(call variant,name,endpoint,flags,patch-skip)
+define variant
+$(BUILD)/$(1).net: $(SRCS) $(BUILD)/engine.o $(BUILD)/srv_endpoint.inc $(BUILD)/rig_endpoint.inc $(BUILD)/rig_dead_endpoint.inc
+	@mkdir -p $(BUILD)/$(1).d
+	@cp $(2) $(BUILD)/$(1).d/srv_endpoint.inc
+	$(CA65) -g -I src -I $(BUILD)/$(1).d -D GAME_APPKEY=$(GAME_APPKEY) $(3) -o $(BUILD)/$(1).o src/main.s
+	$(LD65) -C src/bb.cfg -o $$@ -Ln $(BUILD)/$(1).lbl -m $(BUILD)/$(1).map $(BUILD)/$(1).o $(BUILD)/engine.o
+$(BUILD)/$(1).a52: $(BUILD)/$(1).net $(ROM32)
+	PATCH_SKIP=$(4) $(PY) tools/build_rom.py $(ROM32) $$< $(BUILD)/$(1).lbl $(BUILD)/$(1).map $$@
+	$(PY) tools/check_patch.py $(ROM32) $$@
+	$(PY) tools/checkrom.py $$@ $(BUILD)/$(1).map $(BUILD)/$(1).lbl
+endef
+
+EP  := $(BUILD)/srv_endpoint.inc
+REP := $(BUILD)/rig_endpoint.inc
+DEP := $(BUILD)/rig_dead_endpoint.inc
+$(eval $(call variant,bb_net,$(EP),-D BUILD_KIND=1))
+$(eval $(call variant,bb_hook,$(EP),-D BUILD_KIND=0))
+$(eval $(call variant,bb_lag,$(EP),-D BUILD_KIND=2 -D SOLO_DELAY=15))
+$(eval $(call variant,bb_detA,$(EP),-D BUILD_KIND=2 -D FUZZ=1 -D TRACE=1))
+$(eval $(call variant,bb_detB,$(EP),-D BUILD_KIND=2 -D FUZZ=1 -D TRACE=1 -D STALL_N=9 -D JITTER=1))
+
+verify-org: $(ROM32)
+	$(PY) tools/build_rom.py --org $(ROM32) $(BUILD)/org128.a52
+	$(PY) tools/build_rom.py --split $(BUILD)/org128.a52 $(BUILD)/org32.bin
+	cmp $(ROM32) $(BUILD)/org32.bin && echo "verify-org: split OK"
+
+reloc: $(BUILD)/engine_stock.s
+	$(PY) tools/relocdiff.py $(ROM32) $< $(BUILD)
+
+hook: $(BUILD)/bb_hook.a52
+
+run-hook: $(BUILD)/bb_hook.a52
+	emu/run.sh $<
+
+profile: $(ROM32)
+	cp $(ROM32) $(BUILD)/bb32.a52
+	PROF_ROM=$(abspath $(ROM32)) PROF_SECS=900 SECS=2400 emu/run.sh $(BUILD)/bb32.a52 profile > $(BUILD)/prof.txt
+	$(PY) tools/m0_report.py $(BUILD)/prof.txt
+
+relay:
+	$(MAKE) -C server/c
+
+clean:
+	rm -rf $(BUILD)

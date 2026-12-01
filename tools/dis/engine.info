@@ -1,0 +1,10 @@
+# engine.info -- da65 ranges for the block that leaves $B000-$B7FF.
+# relocate.py fills in INPUTNAME/OUTPUTNAME and adds the LABELs.
+#   $AEB3-$B32A  sound engine body (code)
+#   $B32B-$B794  music: note tables, tempo list, streams
+#   $B795-$B9AA  init: RAM clear $B795, multiply $B7B6, field rows $B7E7
+#   $B9AB-$B9AD  three bytes the field generator reads
+RANGE { START $AEB3; END $B32A; TYPE Code; };
+RANGE { START $B32B; END $B794; TYPE ByteTable; };
+RANGE { START $B795; END $B9AA; TYPE Code; };
+RANGE { START $B9AB; END $B9AD; TYPE ByteTable; };
