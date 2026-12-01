@@ -1,0 +1,11 @@
+build/
+__pycache__/
+*.pyc
+# Never commit ROM images: the original is copyrighted, and every built
+# image contains it.
+*.a52
+*.bin
+*.car
+rom/*
+!rom/README.md
+server/c/bb-relay
