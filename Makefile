@@ -4,7 +4,12 @@
 #   make verify-org      the 128K Super Cart wrapping alone plays as the 32K
 #   make reloc           the moved engine's source is the original, byte for
 #                        byte, and every relocated byte is accounted for
+#   make reloc-equiv     the moved engine against the original, call by call
 #   make hook            local-only build + patch audit + cart rules
+#   make lag             the interception proof: START answered d ticks late
+#   make det             determinism A/B: fuzz inputs; B adds dropped frames
+#                        and jitter; every tick's whole-state checksum must
+#                        match; det-neg (the facing fix left out) must fail
 #   make run-hook        the local-only build in a MAME window: must play as stock
 #   make profile         M0: the stock game's RAM and cart map (build/prof.txt)
 #   make relay           the C relay (server/c)
@@ -25,7 +30,7 @@ SRCS := src/main.s src/bank.s src/boot.s src/defs.inc src/vars.inc src/bb.cfg \
         src/gen/simcells.inc \
         tools/patches.py tools/build_rom.py tools/check_patch.py tools/checkrom.py
 
-.PHONY: all verify-org reloc hook run-hook profile relay clean FORCE
+.PHONY: all verify-org reloc reloc-equiv hook run-hook profile relay clean FORCE det lag
 all: $(BUILD)/bb_net.a52
 
 $(BUILD):
@@ -75,9 +80,13 @@ REP := $(BUILD)/rig_endpoint.inc
 DEP := $(BUILD)/rig_dead_endpoint.inc
 $(eval $(call variant,bb_net,$(EP),-D BUILD_KIND=1))
 $(eval $(call variant,bb_hook,$(EP),-D BUILD_KIND=0))
-$(eval $(call variant,bb_lag,$(EP),-D BUILD_KIND=2 -D SOLO_DELAY=15))
+$(eval $(call variant,bb_lag0,$(EP),-D BUILD_KIND=2 -D SOLO_DELAY=0))
+$(eval $(call variant,bb_lag,$(EP),-D BUILD_KIND=2 -D SOLO_DELAY=16))
 $(eval $(call variant,bb_detA,$(EP),-D BUILD_KIND=2 -D FUZZ=1 -D TRACE=1))
 $(eval $(call variant,bb_detB,$(EP),-D BUILD_KIND=2 -D FUZZ=1 -D TRACE=1 -D STALL_N=9 -D JITTER=1))
+# det-neg: the logic steers by the DLIs' facing again (the fix left out)
+NEG_SKIP := 5489,5594,96BA,96D4,9D45,9D5D,9DB7,9DCF,9DDD,9DDF,9E2E,9E30,9288,94CF
+$(eval $(call variant,bb_detN,$(EP),-D BUILD_KIND=2 -D FUZZ=1 -D TRACE=1 -D STALL_N=9 -D JITTER=1,$(NEG_SKIP)))
 
 verify-org: $(ROM32)
 	$(PY) tools/build_rom.py --org $(ROM32) $(BUILD)/org128.a52
@@ -87,9 +96,31 @@ verify-org: $(ROM32)
 reloc: $(BUILD)/engine_stock.s
 	$(PY) tools/relocdiff.py $(ROM32) $< $(BUILD)
 
+# the moved engine against the original, call by call: record a fuzzed run
+# of the det build, replay every recorded call on the original code
+reloc-equiv: $(BUILD)/bb_detA.a52
+	ENGREC_LBL=$(abspath $(BUILD)/bb_detA.lbl) ENGREC_MAP=$(abspath $(BUILD)/bb_detA.map) \
+	    ENGREC_OUT=$(abspath $(BUILD)/engrec.bin) ENGREC_EVERY=4 END=14000 SECS=900 \
+	    emu/run.sh $(BUILD)/bb_detA.a52 engrec
+	$(PY) tools/engine_equiv.py $(ROM32) $(BUILD)/engrec.bin $(BUILD)/bb_detA.lbl
+
 hook: $(BUILD)/bb_hook.a52
 
+lag: $(BUILD)/bb_lag0.a52 $(BUILD)/bb_lag.a52
+	test/run_lag.sh
+
+det: $(BUILD)/bb_detA.a52 $(BUILD)/bb_detB.a52 $(BUILD)/bb_detN.a52
+	test/run_det.sh
+	DET_B=detN DET_EXPECT=fail test/run_det.sh
+
 run-hook: $(BUILD)/bb_hook.a52
+
+lag: $(BUILD)/bb_lag0.a52 $(BUILD)/bb_lag.a52
+	test/run_lag.sh
+
+det: $(BUILD)/bb_detA.a52 $(BUILD)/bb_detB.a52 $(BUILD)/bb_detN.a52
+	test/run_det.sh
+	DET_B=detN DET_EXPECT=fail test/run_det.sh
 	emu/run.sh $<
 
 profile: $(ROM32)

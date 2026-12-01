@@ -823,9 +823,12 @@ FUZZ_FROM       = 400           ; the scripted start ends here
         cmp     #$E5
         bcc     :+
         lda     #POT_MID
-:       sta     FUZ_CUR,y       ; new stick
-        jsr     xorshift
-        cmp     #$E5
+:       sta     FUZ_CUR,y       ; new stick: half the time straight ahead
+        jsr     xorshift        ;   (a random walk never scores)
+        bpl     :+
+        lda     #$10
+        bne     :++
+:       cmp     #$E5
         bcc     :+
         lda     #POT_MID
 :       sta     FUZ_CUR+1,y
@@ -843,18 +846,17 @@ FUZZ_FROM       = 400           ; the scripted start ends here
         lda     ZP_T2
         ora     #BTN_TOP
         sta     ZP_T2
-:       ; a key now and then, held 6 ticks: digits mostly, PAUSE rarely
+:       ; a key now and then, held 6 ticks, from a table of 8 windows of
+        ; 128 ticks (PAUSE comes twice in a row: paused, then not)
         lda     CAP_LO
         and     #$7F
         cmp     #6
         bcs     @nokey
-        lda     CAP_HI          ; which key this window: from the tick
-        eor     CAP_LO
-        and     #$70
-        lsr     a
-        lsr     a
-        lsr     a
-        lsr     a
+        lda     CAP_LO
+        asl     a               ; C = tick bit 7
+        lda     CAP_HI
+        rol     a
+        and     #7
         tax
         lda     FZ_KEYS,x
         asl     a
@@ -900,10 +902,10 @@ FZ_TAB:
         .word   300, 306
         .byte   BTN_KEY | (KC_START << 3)
         .byte   $FF
-; the key windows: mostly digits (nothing in play), PAUSE now and then (its
-; next window releases it)
+; the key windows, (tick >> 7) & 7: digits (nothing in play), and PAUSE
+; twice in a row
 FZ_KEYS:
-        .byte   $05, $09, $0D, KC_PAUSE, $06, $0A, $0E, KC_PAUSE
+        .byte   $05, $09, $0D, KC_PAUSE, KC_PAUSE, $0A, $0E, $06
         .segment "CODE"
 .endif
 

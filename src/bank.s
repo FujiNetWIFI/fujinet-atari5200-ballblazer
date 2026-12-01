@@ -26,7 +26,8 @@
         bit     HOT_BANK+CUR_N  ; map N
         lda     FAR_A
         plp
-        jsr     @jmp
+        jsr     jmpt
+::FAR_RET:                      ; (the engine-equivalence recorder's mark)
         php
         sta     FAR_A
         lda     #CUR_G
@@ -35,7 +36,7 @@
         lda     FAR_A
         plp
         rts
-@jmp:   jmp     (FAR_TGT)
+jmpt:   jmp     (FAR_TGT)
 .endproc
 
 ; VBI_STUB -- the game's VVBLKI ($4C9D installs it instead of $4CBB). One
