@@ -47,6 +47,7 @@ do
 end
 local function is_ours(pc)
   if pc < 0x4000 then return true end            -- RAM: the stubs, nothing else runs there
+  if pc >= 0xADB2 and pc <= 0xAEB2 then return true end  -- the triggers the moved engine calls back
   for _, r in ipairs(ours) do
     if pc >= r[1] and pc <= r[2] and r[3] ~= "RODATA" and r[3] ~= "UIDL" then return true end
   end

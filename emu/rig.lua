@@ -113,9 +113,9 @@ local function stat(tag)
     t[#t + 1] = string.format("%s=%02X", n, A.rd(STAT + i - 1))
   end
   local tick = A.rd(STAT + 5) + 256 * A.rd(STAT + 6)
-  print(string.format("%s t=%.1f tick=%d %s A1=%02X SCORE=%d-%d GUARD=%d LAG=%d SPLOW=%03X", tag,
+  print(string.format("%s t=%.1f tick=%d %s A1=%02X SCORE=%d-%d GUARD=%d LAG=%d ALAG=%d SPLOW=%03X", tag,
     A.now(), tick, table.concat(t, " "), A.rd(0xA1), A.rd(0x23DC), A.rd(0x33DC),
-    G and G.count() or -1, L and L.lagged() or -1, G and G.splow() or 0))
+    G and G.count() or -1, L and L.lagged() or -1, L and L.antic() or -1, G and G.splow() or 0))
 end
 
 local function screen()
@@ -139,6 +139,11 @@ A.every_frame(function()
     print(string.format("MATCH t=%.1f role=%d delay=%d", A.now(), A.rd(STAT + 1), A.rd(STAT + 0x13)))
   end
   if started then
+    local o = string.format("%02X %02X %02X %02X", A.rd(0x12D9), A.rd(0x12D7), A.rd(0x23DE), A.rd(0x33DE))
+    if o ~= _G.__lasto then
+      _G.__lasto = o
+      print(string.format("OPT tick %d min/cur/droid0/droid1 %s", A.rd(STAT + 5) + 256 * A.rd(STAT + 6), o))
+    end
     local a1 = A.rd(0xA1)
     if a1 ~= last_a1 then
       last_a1 = a1

@@ -31,7 +31,7 @@ SRCS := src/main.s src/bank.s src/boot.s src/defs.inc src/vars.inc src/bb.cfg \
         tools/patches.py tools/build_rom.py tools/check_patch.py tools/checkrom.py
 
 .PHONY: all verify-org reloc reloc-equiv hook run-hook profile relay clean FORCE det lag \
-        rig lobby
+        rig lobby m4 peerleft fullgame play
 all: $(BUILD)/bb_net.a52
 
 $(BUILD):
@@ -87,6 +87,9 @@ $(eval $(call variant,bb_net,$(EP),-D BUILD_KIND=1))
 $(eval $(call variant,bb_hook,$(EP),-D BUILD_KIND=0))
 $(eval $(call variant,bb_rig1,$(DEP),-D BUILD_KIND=1 -D FUZZ=1 -D GUEST_SEED=17))
 $(eval $(call variant,bb_rig2,$(REP),-D BUILD_KIND=1 -D FUZZ=1 -D AUTO_JOIN=1 -D GUEST_SEED=34))
+$(eval $(call variant,bb_play,$(REP),-D BUILD_KIND=1))
+$(eval $(call variant,bb_full1,$(DEP),-D BUILD_KIND=1 -D FUZZ=1 -D QUICKGAME=1 -D GUEST_SEED=17))
+$(eval $(call variant,bb_full2,$(REP),-D BUILD_KIND=1 -D FUZZ=1 -D QUICKGAME=1 -D AUTO_JOIN=1 -D GUEST_SEED=34))
 $(eval $(call variant,bb_trig1,$(DEP),-D BUILD_KIND=1 -D FUZZ=1 -D TRACE=1 -D GUEST_SEED=17))
 $(eval $(call variant,bb_trig2,$(REP),-D BUILD_KIND=1 -D FUZZ=1 -D TRACE=1 -D AUTO_JOIN=1 -D GUEST_SEED=34))
 $(eval $(call variant,bb_lag0,$(EP),-D BUILD_KIND=2 -D SOLO_DELAY=0))
@@ -133,11 +136,32 @@ profile: $(ROM32)
 relay:
 	$(MAKE) -C server/c
 
+# two playable consoles side by side on this machine (MAME windows)
+play: $(BUILD)/bb_play.a52 relay
+	RIG_PORT=$(RIG_PORT) tools/play_local.sh
+
 lobby: relay
 	$(PY) tools/test_lobby_pub.py
 
 rig: $(BUILD)/bb_rig1.a52 $(BUILD)/bb_rig2.a52 relay
-	RIG_PORT=$(RIG_PORT) GAME_APPKEY=$(GAME_APPKEY) test/run_rig.sh
+	RIG_GUARD=1 RIG_SECS=300 RIG_PORT=$(RIG_PORT) GAME_APPKEY=$(GAME_APPKEY) test/run_rig.sh
+
+m4: $(BUILD)/bb_rig1.a52 $(BUILD)/bb_rig2.a52 relay
+	RIG_SECS=150 RIG_PORT=$(RIG_PORT) GAME_APPKEY=$(GAME_APPKEY) RIG_MODE=m4 test/run_rig.sh
+
+# a fuzzed 1-minute game to GAME OVER over the relay, on both BIOSes, with
+# the cart guard and the slow-switch model
+fullgame: $(BUILD)/bb_full1.a52 $(BUILD)/bb_full2.a52 relay
+	RIG=$(BUILD)/rigfull IMG1=$(abspath $(BUILD)/bb_full1.a52) IMG2=$(abspath $(BUILD)/bb_full2.a52) \
+	    RIG_SECS=240 RIG_MODE=full RIG_GUARD=1 CARTLAG=2 SYSTEM=a5200 \
+	    RIG_PORT=$(RIG_PORT) GAME_APPKEY=$(GAME_APPKEY) test/run_rig.sh
+	RIG=$(BUILD)/rigfulla IMG1=$(abspath $(BUILD)/bb_full1.a52) IMG2=$(abspath $(BUILD)/bb_full2.a52) \
+	    RIG_SECS=240 RIG_MODE=full RIG_GUARD=1 CARTLAG=2 SYSTEM=a5200a \
+	    RIG_PORT=$(RIG_PORT) GAME_APPKEY=$(GAME_APPKEY) test/run_rig.sh
+
+peerleft: $(BUILD)/bb_rig1.a52 $(BUILD)/bb_rig2.a52 relay
+	RIG_PORT=$(RIG_PORT) GAME_APPKEY=$(GAME_APPKEY) RIG_MODE=peerleft LEAVE_MODE=clean test/run_rig.sh
+	RIG_PORT=$(RIG_PORT) GAME_APPKEY=$(GAME_APPKEY) RIG_MODE=peerleft LEAVE_MODE=timeout test/run_rig.sh
 
 clean:
 	rm -rf $(BUILD)

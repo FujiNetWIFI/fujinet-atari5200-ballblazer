@@ -900,6 +900,30 @@ xorshift:
 .endproc
 
         .segment "RODATA"
+.ifdef QUICKGAME
+; seat, from, to (ticks), buttons. The full-game rig: the host's # (options),
+; seven more (game length 3 -> 1 minute), the guest's * and # (dropped),
+; then START.
+FZ_TAB:
+        .byte   0
+        .word   100, 106
+        .byte   BTN_KEY | (KC_HASH << 3)
+        .repeat 7, I
+        .byte   0
+        .word   130+I*30, 136+I*30
+        .byte   BTN_KEY | (KC_HASH << 3)
+        .endrepeat
+        .byte   1
+        .word   340, 346
+        .byte   BTN_KEY | (KC_STAR << 3)
+        .byte   1
+        .word   360, 366
+        .byte   BTN_KEY | (KC_HASH << 3)
+        .byte   0
+        .word   380, 386
+        .byte   BTN_KEY | (KC_START << 3)
+        .byte   $FF
+.else
 ; seat, from, to (ticks), buttons. The title: the host's # (options), its #
 ; again (game length 4), the guest's * (dropped), then START.
 FZ_TAB:
@@ -916,6 +940,7 @@ FZ_TAB:
         .word   300, 306
         .byte   BTN_KEY | (KC_START << 3)
         .byte   $FF
+.endif
 ; the key windows, (tick >> 7) & 7: digits (nothing in play), and PAUSE
 ; twice in a row
 FZ_KEYS:

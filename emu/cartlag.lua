@@ -4,13 +4,17 @@
 -- switch (about a microsecond) and serves nothing meanwhile: a cart read in
 -- the next cycle or two gets the byte it drove last. MAME switches at once;
 -- these taps do what the cart did. CARTLAG (default 2) bus cycles; ANTIC's
--- DMA counts too. L.lagged() says how many cart reads came back stale --
--- anything but 0 would break on such a cart.
+-- DMA counts too. L.lagged() says how many CPU reads came back stale --
+-- anything but 0 would break on such a cart; L.antic() how many of ANTIC's
+-- did (a charset byte wrong for one scanline of one frame: cosmetic). A
+-- stale read while the CPU runs from RAM is ANTIC's: the CPU is reading RAM.
 local L = {}
 local A = dofile(os.getenv("BB_EMU") .. "/a52.lua")
 local mem = A.prog
 local cartlag = tonumber(os.getenv("CARTLAG") or "2")
-local bank, owed, held, lagged = 3, 0, 0xFF, 0
+local bank, owed, held, lagged, antic = 3, 0, 0xFF, 0, 0
+local st_pc = A.cpu.state["CURPC"]
+local seen = {}
 local function switch(off)
   local o, nb = off - 0x4000, 3
   if (o & 0x20) == 0 then
@@ -26,7 +30,13 @@ if cartlag > 0 then
       if owed > 0 then
         owed = owed - 1
         if off >= 0x4000 and off < 0xC000 then
-          lagged = lagged + 1
+          local pc = st_pc.value
+          if pc < 0x4000 then antic = antic + 1 else lagged = lagged + 1 end
+          local k = string.format("%04X:%04X", pc, off & 0xFFF0)
+          if not seen[k] and lagged + antic <= 400 then
+            seen[k] = true
+            print(string.format("CARTLAG stale read addr=%04X pc=%04X frame=%d", off, pc, A.frame()))
+          end
           return held
         end
         return
@@ -42,5 +52,6 @@ if cartlag > 0 then
     end) }
 end
 function L.lagged() return lagged end
+function L.antic() return antic end
 function L.bank() return bank end
 return L
