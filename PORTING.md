@@ -57,7 +57,7 @@ What follows is only what was new here. The raw measurements are in `spikes/NOTE
 
 ## 6. Bugs this port hit
 
-- **A quadratic CRC fold.** Re-locating the region for each region folded cost 28K cycles, enough to drop logic frames. Walk the regions in order. The logic runs in the visible frame, where the DLI kernels take most of each scanline: per-tick work costs about 3x its cycles, so the CRC is folded over 16 ticks.
+- **A quadratic CRC fold.** Re-locating the region for each region folded cost 28K cycles, enough to drop logic frames. Walk the regions in order. The logic runs in the visible frame, where the DLI kernels take most of each scanline: per-tick work costs about 3x its cycles, so the CRC is folded over 16 ticks (32 since; see section 7).
 - **The pump starved its own reads.** "WRITE whenever anything is queued" with an INPUT every tick meant STATUS ran a third as often as WRITE. A WRITE is now always followed by a STATUS.
 - **One mailbox step a frame was too slow.** A second step after the game's VBI body sends the input the gate just queued in the same frame. A reply that comes back in time buys a second transaction.
 - **A LOBBY frame after START.** A LIST sent just before the match was answered after it, and the in-game parser misread the reply. It is now drained.
@@ -80,6 +80,7 @@ What follows is only what was new here. The raw measurements are in `spikes/NOTE
   Before #2568, d = 15 gets to 59.7 ticks/s (15 dropped frames a minute): production uses that until the carts run the new firmware.
 - **Lead centring didn't help, so it is not in.** Two consoles in lockstep share 2(d - L) ticks of slack, and they balance it on their own: a console that drops a frame gains a tick of lead. Centring (step back when the peer's lead is 3 more than ours, at most once in 64 ticks) only added drops: 17-22 a minute against 11.5 without, at 25 ± 8 ms.
 - **The rig's timing needs a quiet machine.** On a host running CI at a load average of 190, fujinet-pc stalls long enough to fill the send queue: a transaction took 37 pump steps. The gate then drops frames with a lead of 5 or more. Judge `wan` only when the load is low.
+- **The game's own drops.** With the network fixed, the rig still lost 4-6 frames a minute with no gate skip at all: logic frames that overran into the next VBI, so the game dropped one, as stock does when busy. A drop log (`DROPLOG=1`: every VBI with no gate since the last one, plus each logic frame's length) put them on the frames after the CRC's tick. There the last fold slice, the CRC record and its frame pushed the logic late into the visible frame, where the DLIs slow it. Mean 14.5K and 17.2K cycles, worst 28.5K of a 29.9K frame. Folding over 32 gates instead of 16 brought those to 9.3K and 8.3K (worst 25.9K), and the rig to 0 dropped frames a minute.
 - **Telemetry.** Every 128 ticks each console sends the relay a PING whose payload reports the link: tick and frame clock, the gate's lead range, the last PING's round trip, transactions and how many finished by the next pump step, the cart's STATUS time, timeouts and slips. bb-relay logs it as `link NAME:` lines with ticks/s and drops. The cart time is measured once, in the session, spinning on 16 STATUS transactions in VCOUNT steps (MAME: 13-16 steps average, 1.7-2 ms). Any relay answers a PING with a PONG, so an old relay is unaffected.
 - **`$FE/$FF` left the CRC.** The logic uses them only as scratch: the sound engine reloads its stream pointer from `$13DC`, and the math at `$A45A` writes them before reading. The netcode borrows them as `ZP_PTR`. When a VBI nests a whole logic frame inside the pump's second step, the pump then restores an older, dead value. Harmless to the sim, but in the CRC it could differ between consoles: a spurious mismatch and a resync. The rig's SIM samples caught it (2 of 69 differed under heavy drops).
 
@@ -90,7 +91,7 @@ What follows is only what was new here. The raw measurements are in `spikes/NOTE
 | Tick | 1 logic frame (60 Hz) |
 | Delay | d = 15 (250 ms) on fujinet.online until the carts run fujinet-firmware #2568, then set from their telemetry; the relay's `--delay` sets it, the ROM accepts 1-15 |
 | Pipeline latency (rig, loopback) | about 3-4 ticks: the host sees the guest's input 6-7 ticks ahead with d = 10 |
-| CRC | every 64 ticks over 432 bytes, folded over 16 gates |
+| CRC | every 64 ticks over 432 bytes, folded over 32 gates |
 | Resync image | 432 bytes (the sim's RAM, the generator, the facing counters) in 24-byte chunks; the guest held 21 frames in `make m4` |
 | Moved engine | 2,811 bytes; 55 relocated operands, 12 immediate pairs |
 | Netcode | about 8K in bank 0, 187 bytes of thunks in bank 3, 62 bytes shared, 132 bytes of RAM stubs |

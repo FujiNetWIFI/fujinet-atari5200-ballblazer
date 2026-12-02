@@ -800,11 +800,13 @@ G_FACE0_TAB:    .byte   $0C, $20        ; what the DLIs keep for the renderer
 ; ---------------------------------------------------------------------------
 ; LS_CRC_FOLD -- at the gate, after tick T's logic and before its epilogue:
 ; nothing the sim owns moves now. The CRC for every 64th tick is folded
-; over CK_SLICES gates, CK_STEP bytes of the image each (T & $3F = $31..$3F
+; over CK_SLICES gates, CK_STEP bytes of the image each (T & $3F = $21..$3F
 ; then $00), so no frame pays for all of it; both consoles fold the same
 ; bytes at the same ticks. A resync can land mid-fold; CK_NEXT then voids
-; that CRC.
-CK_SLICES = 16
+; that CRC. 32 slices, not 16: a slice's gate starts the logic later in
+; the visible frame, where the DLIs slow it, and with 16 the frames around
+; the CRC's tick overran now and then (the game then drops one).
+CK_SLICES = 32
 CK_DONE   = CK_SLICES
 .proc LS_CRC_FOLD
         lda     TICK_LO

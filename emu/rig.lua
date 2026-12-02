@@ -92,6 +92,37 @@ if os.getenv("FEDLOG") == "1" then
     end
   end)
 end
+-- DROPLOG=1: every VBI after which no gate ran (a logic frame that never
+-- started: the game's own overrun path, not the lockstep's), with the
+-- tick's phase and the pump's state, to find whose work pushed it out
+if os.getenv("DROPLOG") == "1" then
+  local last_gate, last_frames = nil, nil
+  _G.__drop = A.prog:install_write_tap(STAT + 0x20, STAT + 0x20, "droplog", function(off, data)
+    if data == last_frames then return end   -- INC's dummy write of the old value
+    last_frames = data
+    local g = A.rd(STAT + 0x26)
+    if last_gate ~= nil and g == last_gate and A.rd(STAT) == 1 and A.rd(STAT + 0x19) == 1 then
+      local t = A.rd(STAT + 5) + 256 * A.rd(STAT + 6)
+      print(string.format("NGDROP f%d tick=%d m64=%d m128=%d pump=%d", A.frame(), t, t % 64, t % 128,
+        A.rd(STAT + 0x28)))
+    end
+    last_gate = g
+  end)
+  -- and every logic frame's length, VBI body ($4CC1) to the logic's end
+  -- ($4E2E), in CPU cycles, by the tick it fed: a frame is 29,868
+  local t0, CLK = nil, 1789772.5
+  local function now() return manager.machine.time:as_double() end
+  local tg = nil
+  _G.__lt0 = A.prog:install_read_tap(0x4CC1, 0x4CC1, "lt0", function() t0 = now(); tg = nil end)
+  _G.__ltg = A.prog:install_read_tap(0x4CDB, 0x4CDB, "ltg", function() tg = now() end)  -- the gate's return
+  _G.__lt1 = A.prog:install_read_tap(0x4E2E, 0x4E2E, "lt1", function()
+    if t0 and tg and A.rd(STAT) == 1 and A.rd(STAT + 0x19) == 1 then
+      local fed = A.rd(STAT + 0x22) + 256 * A.rd(STAT + 0x23)
+      print(string.format("LT %d %d %d", fed, math.floor((now() - t0) * CLK), math.floor((tg - t0) * CLK)))
+    end
+    t0 = nil
+  end)
+end
 -- the gate writes FED_LO then FED_HI once it has fed a tick
 _G.__fed = A.prog:install_write_tap(STAT + 0x23, STAT + 0x23, "fed", function(off, data)
   local tick = A.rd(STAT + 0x22) | (data << 8)
