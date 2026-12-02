@@ -18,7 +18,7 @@ PUMP_WRITE      = 1
 PUMP_STATUS     = 2
 PUMP_READ       = 3
 PUMP_WMAX       = 48            ; bytes per WRITE
-PUMP_RMAX       = 32            ; bytes per READ
+PUMP_RMAX       = 48            ; bytes per READ
 
         .segment "PUMP"
 
@@ -103,6 +103,9 @@ PUMP_RMAX       = 32            ; bytes per READ
         adc     PUMP_N
         and     #$3F
         sta     TXQ_RD
+        jmp     ::PUMP_STAT      ; a WRITE is always followed by a STATUS:
+                                ;   the gate queues every tick, and reading
+                                ;   must not starve
 @again: jmp     ::PUMP_NEXT
 @sdone: jsr     NET_AVAIL
         lda     NAVAIL_HI
@@ -157,6 +160,11 @@ PUMP_RMAX       = 32            ; bytes per READ
         lda     #PUMP_WRITE
         jmp     PUMP_GO
 @status:
+        jmp     PUMP_STAT
+.endproc
+
+; PUMP_STAT -- launch a STATUS.
+.proc PUMP_STAT
         jsr     NETQ_STATUS
         lda     #PUMP_STATUS
         ; fall through
@@ -181,9 +189,31 @@ PUMP_RMAX       = 32            ; bytes per READ
         sec
         sbc     RX_RD
         and     #$3F
-        cmp     #2
-        bcc     @done
+        bne     :+
+        jmp     @done
+:
         sta     ZP_T1           ; buffered
+        lda     PSKIP           ; draining a frame we do not want?
+        beq     @hdr
+        cmp     ZP_T1
+        bcc     :+
+        lda     ZP_T1           ; all that is buffered of it, for now
+:       sta     ZP_T2
+        lda     RX_RD
+        clc
+        adc     ZP_T2
+        and     #$3F
+        sta     RX_RD
+        lda     PSKIP
+        sec
+        sbc     ZP_T2
+        sta     PSKIP
+        jmp     @parse
+@hdr:   lda     ZP_T1
+        cmp     #2
+        bcs     :+
+        jmp     @done
+:
         ; ---- framing check. A bare length-prefixed stream: one byte lost
         ; or doubled misframes everything after it. Validate (type, len)
         ; against what the server can emit; on a mismatch drop one byte and
@@ -200,8 +230,24 @@ PUMP_RMAX       = 32            ; bytes per READ
         bcs     @slip
         tay
         lda     GLEN_MIN,y
-        beq     @slip           ; a type that never arrives in a match
+        bne     @want
+        ; a session frame still in the stream (a LOBBY answering a LIST
+        ; sent just before START): valid, unwanted, and maybe larger than
+        ; the ring -- drain it as it comes
+        lda     SKIP_MIN,y
+        beq     @slip           ; a type that never arrives at all
         cmp     ZP_T2
+        beq     @skok
+        bcs     @slip           ; len below its minimum
+@skok:  lda     ZP_T2
+        cmp     SKIP_MAX,y
+        beq     @skset
+        bcs     @slip           ; len above its maximum
+@skset: ldx     ZP_T2
+        inx                     ; len + 1 bytes, the length byte too
+        stx     PSKIP
+        jmp     @parse
+@want:  cmp     ZP_T2
         beq     :+
         bcs     @slip           ; len below this type's minimum
 :       lda     ZP_T2
@@ -236,7 +282,9 @@ PUMP_RMAX       = 32            ; bytes per READ
         sta     RX_RD
         lda     DIAG_SLIP
         cmp     #$FF
-        beq     @parse
+        bne     :+
+        jmp     @parse
+:
         inc     DIAG_SLIP
         jmp     @parse
 @done:  rts
@@ -336,6 +384,12 @@ GLEN_MIN:
         .byte   0, 0, 0, 0, 0, 0, 7, 5, 3, 3, 0, 1, 0, 1, 0, 0
 GLEN_MAX:
         .byte   0, 0, 0, 0, 0, 0, 7, 5, RS_CHUNK+3, 3, 0, 1, 0, 1, 0, 0
+; Session frames that can still be in the stream when a match begins, to
+; be drained: LOBBY 2-74, START 13.
+SKIP_MIN:
+        .byte   0, 0, 0, 2, 0, 13, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+SKIP_MAX:
+        .byte   0, 0, 0, 74, 0, 13, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
 
 ; ---------------------------------------------------------------------------
         .segment "CODE"

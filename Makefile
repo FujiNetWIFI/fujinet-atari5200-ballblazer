@@ -30,7 +30,8 @@ SRCS := src/main.s src/bank.s src/boot.s src/defs.inc src/vars.inc src/bb.cfg \
         src/gen/simcells.inc \
         tools/patches.py tools/build_rom.py tools/check_patch.py tools/checkrom.py
 
-.PHONY: all verify-org reloc reloc-equiv hook run-hook profile relay clean FORCE det lag
+.PHONY: all verify-org reloc reloc-equiv hook run-hook profile relay clean FORCE det lag \
+        rig lobby
 all: $(BUILD)/bb_net.a52
 
 $(BUILD):
@@ -64,7 +65,11 @@ FORCE:
 # build/<name>.a52 from the netcode assembled with that variant's flags
 # $(call variant,name,endpoint,flags,patch-skip)
 define variant
-$(BUILD)/$(1).net: $(SRCS) $(BUILD)/engine.o $(BUILD)/srv_endpoint.inc $(BUILD)/rig_endpoint.inc $(BUILD)/rig_dead_endpoint.inc
+$(BUILD)/$(1).flags: FORCE | $(BUILD)
+	@echo '$(2) $(3) $(4)' > $$@.tmp
+	@cmp -s $$@.tmp $$@ || mv $$@.tmp $$@
+	@rm -f $$@.tmp
+$(BUILD)/$(1).net: $(SRCS) $(BUILD)/$(1).flags $(BUILD)/engine.o $(BUILD)/srv_endpoint.inc $(BUILD)/rig_endpoint.inc $(BUILD)/rig_dead_endpoint.inc
 	@mkdir -p $(BUILD)/$(1).d
 	@cp $(2) $(BUILD)/$(1).d/srv_endpoint.inc
 	$(CA65) -g -I src -I $(BUILD)/$(1).d -D GAME_APPKEY=$(GAME_APPKEY) $(3) -o $(BUILD)/$(1).o src/main.s
@@ -80,8 +85,12 @@ REP := $(BUILD)/rig_endpoint.inc
 DEP := $(BUILD)/rig_dead_endpoint.inc
 $(eval $(call variant,bb_net,$(EP),-D BUILD_KIND=1))
 $(eval $(call variant,bb_hook,$(EP),-D BUILD_KIND=0))
+$(eval $(call variant,bb_rig1,$(DEP),-D BUILD_KIND=1 -D FUZZ=1 -D GUEST_SEED=17))
+$(eval $(call variant,bb_rig2,$(REP),-D BUILD_KIND=1 -D FUZZ=1 -D AUTO_JOIN=1 -D GUEST_SEED=34))
+$(eval $(call variant,bb_trig1,$(DEP),-D BUILD_KIND=1 -D FUZZ=1 -D TRACE=1 -D GUEST_SEED=17))
+$(eval $(call variant,bb_trig2,$(REP),-D BUILD_KIND=1 -D FUZZ=1 -D TRACE=1 -D AUTO_JOIN=1 -D GUEST_SEED=34))
 $(eval $(call variant,bb_lag0,$(EP),-D BUILD_KIND=2 -D SOLO_DELAY=0))
-$(eval $(call variant,bb_lag,$(EP),-D BUILD_KIND=2 -D SOLO_DELAY=16))
+$(eval $(call variant,bb_lag,$(EP),-D BUILD_KIND=2 -D SOLO_DELAY=14))
 $(eval $(call variant,bb_detA,$(EP),-D BUILD_KIND=2 -D FUZZ=1 -D TRACE=1))
 $(eval $(call variant,bb_detB,$(EP),-D BUILD_KIND=2 -D FUZZ=1 -D TRACE=1 -D STALL_N=9 -D JITTER=1))
 # det-neg: the logic steers by the DLIs' facing again (the fix left out)
@@ -114,13 +123,6 @@ det: $(BUILD)/bb_detA.a52 $(BUILD)/bb_detB.a52 $(BUILD)/bb_detN.a52
 	DET_B=detN DET_EXPECT=fail test/run_det.sh
 
 run-hook: $(BUILD)/bb_hook.a52
-
-lag: $(BUILD)/bb_lag0.a52 $(BUILD)/bb_lag.a52
-	test/run_lag.sh
-
-det: $(BUILD)/bb_detA.a52 $(BUILD)/bb_detB.a52 $(BUILD)/bb_detN.a52
-	test/run_det.sh
-	DET_B=detN DET_EXPECT=fail test/run_det.sh
 	emu/run.sh $<
 
 profile: $(ROM32)
@@ -130,6 +132,12 @@ profile: $(ROM32)
 
 relay:
 	$(MAKE) -C server/c
+
+lobby: relay
+	$(PY) tools/test_lobby_pub.py
+
+rig: $(BUILD)/bb_rig1.a52 $(BUILD)/bb_rig2.a52 relay
+	RIG_PORT=$(RIG_PORT) GAME_APPKEY=$(GAME_APPKEY) test/run_rig.sh
 
 clean:
 	rm -rf $(BUILD)

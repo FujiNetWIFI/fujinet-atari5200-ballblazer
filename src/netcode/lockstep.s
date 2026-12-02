@@ -36,6 +36,11 @@ FACE_LAG        = 3             ; ticks from the logic's turn to its new
         sta     ZPSAVE
         lda     ZP_PTR+1
         sta     ZPSAVE+1
+        ldx     #3              ; and the scratch: a VBI can land in the
+:       lda     ZP_T1,x         ;   pump's step after the game's VBI body
+        sta     GSAVE,x         ;   and run a logic frame -- this gate --
+        dex                     ;   in the middle of the pump's parse
+        bpl     :-
         inc     GATE_N
         lda     POST_PEND
         beq     @top
@@ -60,7 +65,11 @@ FACE_LAG        = 3             ; ticks from the logic's turn to its new
         sta     HOLD_ACK        ; the pump may write the sim now
         jsr     LS_HOLD_STEP
         jmp     @skip
-:       lda     RS_ASK          ; guest: ask the host for a push, once
+:       lda     NET_MODE
+        cmp     #1
+        bne     :+
+        jsr     RS_CHECK_PEER   ; the peer's CRC, if the pump has one
+        lda     RS_ASK          ; guest: ask the host for a push, once
         beq     :+
         jsr     RS_SEND_ASK
 :       lda     CAP_DONE
@@ -114,6 +123,11 @@ FACE_LAG        = 3             ; ticks from the logic's turn to its new
         sta     ZP_PTR
         lda     ZPSAVE+1
         sta     ZP_PTR+1
+        ldx     #3
+:       lda     GSAVE,x
+        sta     ZP_T1,x
+        dex
+        bpl     :-
         rts
 .endproc
 

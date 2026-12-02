@@ -69,12 +69,9 @@ RNG_LO:         .res 1          ; the sim's stand-in for POKEY RANDOM
 RNG_HI:         .res 1
 RNDVAL:         .res 1
 MB_SEQ:         .res 1          ; the transaction in flight
-OPP_NAME:       .res 9
-NAME_BUF:       .res 9
-NAME_LEN:       .res 1
-FACE_PEND0:     .res 1          ; ticks until SIM_FACE0 takes $11 (0 none)
-FACE_PEND1:     .res 1
-LAST_KEY:       .res 1          ; SOLO and session: the last keypad code
+OPP_NAME:       .res 9          ; (the opponent-gone screen needs it)
+FACE_PEND0:     .res 1          ; ticks since the logic asked for a new
+FACE_PEND1:     .res 1          ;   facing ($FF: take the game's at tick 0)
 
         .segment "RT"           ; $098A-$0AFF: set up after the game's clear
 LOC_RING:       .res 16*REC_LEN         ; our input by (tick & 15) * 3
@@ -123,7 +120,9 @@ ZP_T2:          .res 1
 ZP_T3:          .res 1
 ZP_T4:          .res 1
 ZPSAVE:         .res 2          ; the borrowed ZP_PTR
+GSAVE:          .res 4          ; the gate keeps ZP_T1..T4 for what it interrupts
 PT1:            .res 1          ; the pump's own scratch
+PSKIP:          .res 1          ; bytes still to drain of an unwanted frame
 PSAVE:          .res 6          ; the pump borrows ZP_T1..T4 and ZP_PTR
 PEER_CK_NEW:    .res 1          ; PEER_CK holds a CRC the gate has not seen
 FOLD_N:         .res 2          ; IMG_FOLD's budget
@@ -160,6 +159,8 @@ SES_TMR:        .res 2
 SES_KEY:        .res 1          ; last keypad code (session), $FF none
 SES_TRY:        .res 1
 KEY_LAST_LO:    .res 1
+NAME_BUF:       .res 9
+NAME_LEN:       .res 1
 UI_ROW:         .res 1
 UI_COL:         .res 1
 UI_PTRSAVE:     .res 2

@@ -77,7 +77,16 @@ jmpt:   jmp     (FAR_TGT)
         pha
         pha
         jmp     G_VBI_BODY
-@back:  pla
+@back:  lda     PUMP_BUSY       ; and a second step: what the gate just
+        bne     @rest           ;   queued goes out this frame, and a
+        inc     PUMP_BUSY       ;   quick reply buys another transaction
+        lda     #CUR_N
+        sta     CUR_BANK
+        bit     HOT_BANK+CUR_N
+        cld
+        jsr     PUMP_STEP
+        dec     PUMP_BUSY
+@rest:  pla
         sta     CUR_BANK
         tax
         lda     HOT_BANK,x      ; map it again

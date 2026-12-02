@@ -142,8 +142,6 @@ SOLO_DELAY = 2
 :       sta     NET_ACTIVE,x    ; the STAT block
         dex
         bpl     :-
-        lda     #$FF
-        sta     LAST_KEY
 .if ::BUILD_KIND = 1
         jsr     SES_MAIN
         jsr     UI_OFF
