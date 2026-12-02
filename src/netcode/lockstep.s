@@ -90,6 +90,7 @@ FACE_LAG        = 3             ; ticks from the logic's turn to its new
         lda     RMT_WM_LO
         sec
         sbc     TICK_LO
+        jsr     TM_LEAD         ; (telemetry; keeps A, N from A)
         bpl     @run
         jsr     LS_WAITING      ; may never return (LS_GONE)
         jmp     @skip
@@ -248,6 +249,9 @@ FACE_LAG        = 3             ; ticks from the logic's turn to its new
         sta     JIT_HI
         lda     #0
         sta     STALL_CNT
+        sta     PING_OUT
+        sta     TM_RTT
+        jsr     TM_OPEN
         ldx     #5
 :       lda     NEUTRAL,x
         sta     FUZ_CUR,x
@@ -685,7 +689,15 @@ G_FACE0_TAB:    .byte   $0C, $20        ; what the DLIs keep for the renderer
         lda     CRC_HI
         jsr     TXQ_PUT
         jsr     TXQ_COMMIT
-@nocrc: inc     TICK_LO
+@nocrc: lda     NET_MODE
+        cmp     #1
+        bne     @inc
+        lda     TICK_LO         ; the telemetry, every 128 ticks, off the
+        and     #$7F            ;   CRC's ticks
+        cmp     #$20
+        bne     @inc
+        jsr     TM_SEND
+@inc:   inc     TICK_LO
         bne     :+
         inc     TICK_HI
 :       lda     NET_MODE
@@ -693,6 +705,96 @@ G_FACE0_TAB:    .byte   $0C, $20        ; what the DLIs keep for the renderer
         bne     :+
         jmp     RS_PENDING
 :       rts
+.endproc
+
+; ---------------------------------------------------------------------------
+; Telemetry. Every 128 ticks each console sends the relay a PING whose
+; payload says how the link is doing; any relay answers it with a PONG
+; (timed here), bb-relay also logs it. Nothing in it touches the sim.
+;   [B1] tick(2) NET_FRAMES(2) lead_min lead_max rtt tx fast worst
+;        probe_min probe_avg probe_max tmo slip
+; The relay turns successive ones into ticks/s and dropped frames.
+
+; TM_LEAD -- A = RMT_WM - T at the gate (signed): widen this window's
+; range. Keeps A; N and Z from it on the way out.
+.proc TM_LEAD
+        sta     ZP_T3
+        sec
+        sbc     TM_LMIN
+        bvc     :+
+        eor     #$80
+:       bpl     :+              ; A >= min
+        lda     ZP_T3
+        sta     TM_LMIN
+:       lda     ZP_T3
+        sec
+        sbc     TM_LMAX
+        bvc     :+
+        eor     #$80
+:       bmi     :+              ; A < max
+        lda     ZP_T3
+        sta     TM_LMAX
+:       lda     ZP_T3
+        rts
+.endproc
+
+; TM_SEND -- queue the report and open the next window. Room for an INPUT
+; stays: without it the report waits for the next window.
+.proc TM_SEND
+        jsr     TXQ_ROOM
+        cmp     #TM_LEN+1+8
+        bcs     :+
+        rts
+:       jsr     LS_NOW          ; ZP_T1/ZP_T2 = NET_FRAMES
+        lda     #TM_LEN
+        jsr     TXQ_PUT
+        lda     #FT_PING
+        jsr     TXQ_PUT
+        lda     #TM_MAGIC
+        jsr     TXQ_PUT
+        lda     TICK_LO
+        jsr     TXQ_PUT
+        lda     TICK_HI
+        jsr     TXQ_PUT
+        lda     ZP_T1
+        jsr     TXQ_PUT
+        lda     ZP_T2
+        jsr     TXQ_PUT
+        ldx     #0
+:       lda     TM_LMIN,x       ; lead min, max, then rtt, tx, fast, worst
+        jsr     TXQ_PUT         ;   (keeps X)
+        inx
+        cpx     #6
+        bne     :-
+        lda     PRB_MIN
+        jsr     TXQ_PUT
+        lda     PRB_AVG
+        jsr     TXQ_PUT
+        lda     PRB_MAX
+        jsr     TXQ_PUT
+        lda     DIAG_TMO
+        jsr     TXQ_PUT
+        lda     DIAG_SLIP
+        jsr     TXQ_PUT
+        jsr     TXQ_COMMIT
+        lda     ZP_T1
+        sta     PING_T0
+        lda     #1
+        sta     PING_OUT
+        ; fall through: the next window
+.endproc
+
+; TM_OPEN -- a new report window.
+.proc TM_OPEN
+        lda     #$7F
+        sta     TM_LMIN
+        lda     #$80
+        sta     TM_LMAX
+        lda     #0
+        sta     TM_TX
+        sta     TM_FAST
+        sta     TM_SMAX
+        rts
 .endproc
 
 ; ---------------------------------------------------------------------------

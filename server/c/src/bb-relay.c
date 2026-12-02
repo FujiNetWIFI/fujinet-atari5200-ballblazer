@@ -111,6 +111,9 @@ typedef struct {
     crclog_t crclog[CRC_TICKS + 1]; /* v1 only                               */
     int      ncrclog;               /* v1 only                               */
     uint32_t crc_ok;                /* v1 only: matched pairs this match     */
+    int      tm_have;               /* a telemetry PING came: the last one's */
+    uint16_t tm_tick, tm_frames;    /*   tick and frame clock, and when      */
+    double   tm_at;
 } client_t;
 
 typedef struct {
@@ -1243,6 +1246,41 @@ static void log_crc(int ci, const uint8_t *payload)
     }
 }
 
+/* A console's telemetry, in a PING (the ROM sends one every 128 ticks):
+ *   [B1] tick(2) frames(2) lead_min lead_max rtt tx fast worst
+ *        probe_min probe_avg probe_max tmo slip
+ * Any relay answers the PING with a PONG; this one also logs it, with the
+ * tick rate and the frames dropped since the console's last report. */
+#define TM_MAGIC 0xB1
+#define TM_PLEN  16
+
+static void log_telemetry(int ci, const uint8_t *pay)
+{
+    client_t *c = &clients[ci];
+    uint16_t tick = (uint16_t)(pay[1] | (pay[2] << 8));
+    uint16_t frames = (uint16_t)(pay[3] | (pay[4] << 8));
+    double now = mono();
+    char rate[64] = "";
+
+    if (c->tm_have && tick > c->tm_tick) {     /* (a new match restarts it) */
+        uint16_t dt = (uint16_t)(tick - c->tm_tick);
+        uint16_t df = (uint16_t)(frames - c->tm_frames);
+        double secs = now - c->tm_at;
+        if (secs > 0.0)
+            snprintf(rate, sizeof rate, " %.2f ticks/s, %d of %u frames dropped,",
+                     dt / secs, (int)df - (int)dt, (unsigned)df);
+    }
+    c->tm_have = 1;
+    c->tm_tick = tick;
+    c->tm_frames = frames;
+    c->tm_at = now;
+    LOG_I("link %s: tick %u,%s lead %d..%d, rtt %u fr, %u tx (%u by the "
+          "next step, worst %u steps), cart %u/%u/%u, tmo %u, slip %u",
+          crepr(ci), (unsigned)tick, rate, (int8_t)pay[5], (int8_t)pay[6],
+          pay[7], pay[8], pay[9], pay[10], pay[11], pay[12], pay[13],
+          pay[14], pay[15]);
+}
+
 static void handle(int ci, uint8_t ftype, const uint8_t *payload, size_t plen)
 {
     if (ftype == T_INPUT || ftype == T_CRC || ftype == T_STATE ||
@@ -1286,7 +1324,11 @@ static void handle(int ci, uint8_t ftype, const uint8_t *payload, size_t plen)
             on_go(ci);
         break;
     case T_BYE:   drop(ci, "bye");             break;
-    case T_PING:  send_frame(ci, T_PONG, NULL, 0); break;
+    case T_PING:
+        if (plen == TM_PLEN && payload[0] == TM_MAGIC)
+            log_telemetry(ci, payload);
+        send_frame(ci, T_PONG, NULL, 0);
+        break;
     default:      drop(ci, "unknown type $%02X", ftype); break;
     }
 }

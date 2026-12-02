@@ -27,6 +27,17 @@ if [ -z "${BB_NETNS:-}" ]; then
     exec unshare -rn env BB_NETNS=1 "$0" "$@"
 fi
 ip link set lo up
+# RIG_NETEM (e.g. "delay 25ms 4ms distribution normal"): an internet-like
+# path between the fujinet-pcs and the relay, each direction. Only the
+# relay's port goes through netem: MAME <-> fujinet-pc (the cart link)
+# stays instant, as on hardware. Needs sch_netem loaded (sudo modprobe).
+if [ -n "${RIG_NETEM:-}" ]; then
+    tc qdisc add dev lo root handle 1: prio bands 4
+    tc qdisc add dev lo parent 1:4 handle 40: netem ${RIG_NETEM}
+    tc filter add dev lo parent 1: protocol ip prio 1 u32 match ip dport "${RIG_PORT:-9898}" 0xffff flowid 1:4
+    tc filter add dev lo parent 1: protocol ip prio 1 u32 match ip sport "${RIG_PORT:-9898}" 0xffff flowid 1:4
+    echo "rig: netem on the relay's port: ${RIG_NETEM}"
+fi
 cd "$HERE"
 BUILD="$HERE/build"
 RIG="${RIG:-$BUILD/rig}"

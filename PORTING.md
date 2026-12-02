@@ -65,15 +65,33 @@ What follows is only what was new here. The raw measurements are in `spikes/NOTE
 - **A ring smaller than the delay.** The local ring has 16 slots, so d = 16 wrote the slot it was about to read. d is clamped to 15.
 - **Stale test images.** The Makefile didn't track variant flags. Each variant now has a flags stamp.
 
-## 7. Numbers
+## 7. On real hardware: the tick rate
+
+- **The first match on two real 5200s** (2026-12-01, over fujinet.online) stayed in sync throughout: 391 CRC pairs, 0 mismatches. But it ran at 53-54 ticks/s, and the music stuttered. The sound engine runs inside the logic frame, so every dropped frame holds the notes one frame longer.
+- **Lockstep has a speed limit.** Tick T needs the peer's input for T, which the peer captured at its tick T-d; that tick needed ours from T-2d. So 2d ticks must cover a round trip of inputs: at most d/L ticks a frame, where L is the one-way path in frames, gate to gate. 54 of 60 at d = 10 puts L at about 11 frames (185 ms).
+- **Nagle was most of L.** The firmware's N: TCP client never set `TCP_NODELAY`, so each 8-byte INPUT waited until the previous one was ACKed. fujinet-firmware #2568 turns it off. The relay already had it off.
+- **`make wan` reproduces the match** in the rig. netem delays only the relay's port (25 ± 4 ms each way), so the cart link stays instant as on hardware. Run side by side, d = 10:
+
+  | fujinet-pc | ticks/s | dropped frames/min | PING round trip |
+  |---|---|---|---|
+  | before #2568 | 53.3 / 54.4 | 332 / 398 | 7-9 frames |
+  | #2568 | 59.96 / 59.93 | 0 / 1 | 5-6 frames |
+
+  Before #2568, d = 15 gets to 59.7 ticks/s (15 dropped frames a minute): production uses that until the carts run the new firmware.
+- **Lead centring didn't help, so it is not in.** Two consoles in lockstep share 2(d - L) ticks of slack, and they balance it on their own: a console that drops a frame gains a tick of lead. Centring (step back when the peer's lead is 3 more than ours, at most once in 64 ticks) only added drops: 17-22 a minute against 11.5 without, at 25 ± 8 ms.
+- **The rig's timing needs a quiet machine.** On a host running CI at a load average of 190, fujinet-pc stalls long enough to fill the send queue: a transaction took 37 pump steps. The gate then drops frames with a lead of 5 or more. Judge `wan` only when the load is low.
+- **Telemetry.** Every 128 ticks each console sends the relay a PING whose payload reports the link: tick and frame clock, the gate's lead range, the last PING's round trip, transactions and how many finished by the next pump step, the cart's STATUS time, timeouts and slips. bb-relay logs it as `link NAME:` lines with ticks/s and drops. The cart time is measured once, in the session, spinning on 16 STATUS transactions in VCOUNT steps (MAME: 13-16 steps average, 1.7-2 ms). Any relay answers a PING with a PONG, so an old relay is unaffected.
+- **`$FE/$FF` left the CRC.** The logic uses them only as scratch: the sound engine reloads its stream pointer from `$13DC`, and the math at `$A45A` writes them before reading. The netcode borrows them as `ZP_PTR`. When a VBI nests a whole logic frame inside the pump's second step, the pump then restores an older, dead value. Harmless to the sim, but in the CRC it could differ between consoles: a spurious mismatch and a resync. The rig's SIM samples caught it (2 of 69 differed under heavy drops).
+
+## 8. Numbers
 
 | What | Value |
 |---|---|
 | Tick | 1 logic frame (60 Hz) |
-| Default delay | d = 10 (167 ms); the relay's `--delay` sets it, the ROM accepts 1-15 |
+| Delay | d = 15 (250 ms) on fujinet.online until the carts run fujinet-firmware #2568, then set from their telemetry; the relay's `--delay` sets it, the ROM accepts 1-15 |
 | Pipeline latency (rig, loopback) | about 3-4 ticks: the host sees the guest's input 6-7 ticks ahead with d = 10 |
-| CRC | every 64 ticks over 434 bytes, folded over 16 gates |
-| Resync image | 434 bytes (the sim's RAM, the generator, the facing counters) in 24-byte chunks; the guest held 21 frames in `make m4` |
+| CRC | every 64 ticks over 432 bytes, folded over 16 gates |
+| Resync image | 432 bytes (the sim's RAM, the generator, the facing counters) in 24-byte chunks; the guest held 21 frames in `make m4` |
 | Moved engine | 2,811 bytes; 55 relocated operands, 12 immediate pairs |
 | Netcode | about 8K in bank 0, 187 bytes of thunks in bank 3, 62 bytes shared, 132 bytes of RAM stubs |
 | Stack | 44 bytes at the deepest (rig, cart guard) |

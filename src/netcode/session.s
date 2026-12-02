@@ -118,6 +118,7 @@ SES_HOLD_FR     = 180           ; matched screen: ~3 s, pumping
         lda     #$FF
         sta     MENU_PREV       ; a button held from power-on is no press
         sta     SES_KEY
+        jsr     SES_PROBE       ; the cart's speed, for the telemetry
         ; ---- HELLO: [2+n][01][ver][name]
         lda     NAME_LEN
         clc
@@ -299,6 +300,81 @@ SES_HOLD_FR     = 180           ; matched screen: ~3 s, pumping
 .endproc
 
 ; SES_PAUSE -- ~2 s.
+; SES_PROBE -- how fast the cart answers, for the in-game telemetry: 16
+; STATUS transactions, each timed with the console spinning on it, in ANTIC
+; VCOUNT steps (2 scanlines, 127 us). An interrupt that outlasts a step
+; loses it, so the times are a little short, never long. A reply slower
+; than 255 steps counts 255; one that never comes ends the probe.
+PRB_N = 16
+.proc SES_PROBE
+        lda     #$FF
+        sta     PRB_MIN
+        lda     #0
+        sta     PRB_MAX
+        sta     PRB_AVG
+        sta     PRB_SUM
+        sta     PRB_SUM+1
+        lda     #PRB_N
+        sta     PRB_CNT
+@one:   jsr     NETQ_STATUS
+        jsr     MB_LAUNCH
+        lda     #0
+        sta     ZP_T1           ; steps
+        lda     ANTIC_VCOUNT
+        sta     ZP_T2
+@spin:  lda     FN_ACKS
+        cmp     MB_SEQ
+        beq     @got
+        lda     ANTIC_VCOUNT
+        cmp     ZP_T2
+        beq     @spin
+        sta     ZP_T2
+        inc     ZP_T1
+        bne     @spin
+        ; 255 steps: count it so, then wait it out (a second at most)
+        dec     ZP_T1
+        lda     #60
+        sta     ZP_T3
+        lda     B_RTCLOKL
+        sta     ZP_T2
+@slow:  lda     FN_ACKS
+        cmp     MB_SEQ
+        beq     @got
+        lda     B_RTCLOKL
+        cmp     ZP_T2
+        beq     @slow
+        sta     ZP_T2
+        dec     ZP_T3
+        bne     @slow
+        lda     #$FF            ; gone: no more probing
+        sta     PRB_MAX
+        rts
+@got:   jsr     MB_RESULT
+        lda     ZP_T1
+        cmp     PRB_MIN
+        bcs     :+
+        sta     PRB_MIN
+:       cmp     PRB_MAX
+        bcc     :+
+        sta     PRB_MAX
+:       clc
+        adc     PRB_SUM
+        sta     PRB_SUM
+        bcc     :+
+        inc     PRB_SUM+1
+:       dec     PRB_CNT
+        bne     @one
+        lda     PRB_SUM+1       ; / 16
+        ldx     #4
+:       lsr     a
+        ror     PRB_SUM
+        dex
+        bne     :-
+        lda     PRB_SUM
+        sta     PRB_AVG
+        rts
+.endproc
+
 .proc SES_PAUSE
         ldx     #120
 :       jsr     UI_WAITVBL

@@ -72,6 +72,9 @@ MB_SEQ:         .res 1          ; the transaction in flight
 OPP_NAME:       .res 9          ; (the opponent-gone screen needs it)
 FACE_PEND0:     .res 1          ; ticks since the logic asked for a new
 FACE_PEND1:     .res 1          ;   facing ($FF: take the game's at tick 0)
+PRB_MIN:        .res 1          ; the session's probe of the cart: a STATUS
+PRB_AVG:        .res 1          ;   timed with the console spinning, in
+PRB_MAX:        .res 1          ;   VCOUNT steps (2 scanlines), of 16
 
         .segment "RT"           ; $098A-$0AFF: set up after the game's clear
 LOC_RING:       .res 16*REC_LEN         ; our input by (tick & 15) * 3
@@ -128,6 +131,18 @@ PEER_CK_NEW:    .res 1          ; PEER_CK holds a CRC the gate has not seen
 FOLD_N:         .res 2          ; IMG_FOLD's budget
 TXQ_PW:         .res 1          ; TXQ: staged write index (the gate's)
 TXQ_SX:         .res 1
+; telemetry, per report window (TM_SEND): the gate's lead, the pump's
+; transactions, the last PING's round trip
+; (TM_LMIN..TM_SMAX go out in this order: keep it)
+TM_LMIN:        .res 1          ; least and most RMT_WM - T at the gate
+TM_LMAX:        .res 1          ;   (signed: -1 is a wait)
+TM_RTT:         .res 1          ; frames from PING to PONG, the last one
+TM_TX:          .res 1          ; transactions finished
+TM_FAST:        .res 1          ;   of them, done by the next pump step
+TM_SMAX:        .res 1          ; the most steps one took
+PUMP_PN:        .res 1          ; steps the one in flight has taken
+PING_T0:        .res 1          ; NET_FRAMES (low) when the PING was queued
+PING_OUT:       .res 1          ; a PING is out
 
         .segment "TAILA"        ; $1AC6-$1AFF
 FRMBUF:         .res 36         ; one extracted frame: [len][type][payload]
@@ -172,3 +187,5 @@ SRXACC:         .res 128        ; the session's inbound stream (& $7F)
 SFRM:           .res 80         ; one extracted frame (LOBBY: up to 75)
 SRX_WR:         .res 1
 SRX_RD:         .res 1
+PRB_SUM:        .res 2          ; SES_PROBE's total and count
+PRB_CNT:        .res 1

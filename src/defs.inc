@@ -117,6 +117,9 @@ FT_BYE          = $0A
 FT_PEER_LEFT    = $0B
 FT_PING         = $0C
 FT_PONG         = $0D
+TM_MAGIC        = $B1           ; a PING carrying telemetry: [B1][16 bytes]
+TM_LEN          = 17            ;   (any relay answers a PING with a PONG;
+                                ;   bb-relay also logs this one)
 PROTO_VER       = 1
 
 ; An input record, in the rings and on the wire (INPUT payload after the

@@ -32,7 +32,7 @@ Two-player Ballblazer (Lucasfilm Games, 1984) head to head over the network. Eac
 **Details:**
 - A match is always human against human: the droid levels stay at HUMAN and the demo (0) never starts.
 - Your name comes from the Lobby's username (`GUESTnn` if there is none).
-- Input runs 10 ticks (1/6 s) behind, so both consoles see the same game. The relay sets this (`--delay`).
+- Input runs a fixed number of ticks behind, so both consoles see the same game: 15 (1/4 s) on fujinet.online for now. The relay sets it (`--delay`).
 - If the opponent leaves you see OPPONENT LEFT, or CONNECTION LOST if their connection dropped. Press RESET on the keypad for a new match.
 - With no FujiNet link or no server, the game says so and starts a local game with two controllers on this console.
 
@@ -84,6 +84,7 @@ Tests need the FujiNet MAME graft (`~/Workspace/mame-a5200`, from fujinet-firmwa
 | `make m4` | A poked score on the guest is detected and healed by a push |
 | `make peerleft` | OPPONENT LEFT and CONNECTION LOST |
 | `make fullgame` | A fuzzed 1-minute game to GAME OVER over the relay, on both BIOSes, with the slow-bank-switch model of older cart firmware |
+| `make wan` | The rig over an internet-like path to the relay (netem, 25 ± 4 ms each way; the cart link stays instant): 60 ticks/s with at most 1 dropped frame a minute. Needs a fujinet-pc with fujinet-firmware #2568 (`FNPC_DIST`): before it, Nagle holds it to 54 ticks/s |
 | `make play` | Two playable MAME windows on this machine |
 | `make ladder` | All of the gates, in order |
 
@@ -94,10 +95,13 @@ Tests need the FujiNet MAME graft (`~/Workspace/mame-a5200`, from fujinet-firmwa
 - Port 9802.
 - FujiNet Lobby appkey `0x2B` (43), platform `atari5200`.
 - `server/bb-relay.service` runs it on fujinet.online.
+- Every 128 ticks each console sends it a PING carrying link telemetry; it logs one `link NAME:` line per report (ticks/s, dropped frames, the gate's lead, PING round trip, how fast the cart answers). Any relay answers the PING with a PONG, so older relays are unaffected.
 
 ## Status
 
-Every gate above passes in emulation (MAME, the 4-port and 2-port BIOS). It has not yet been played on real 5200 hardware.
+Every gate above passes in emulation (MAME, the 4-port and 2-port BIOS).
+
+On real hardware (two 5200s over fujinet.online, 2026-12-01) the match stayed in sync throughout, but ran at 53-54 ticks/s and the music stuttered. The FujiNet's N: TCP client had Nagle on, so each input waited up to a round trip; fujinet-firmware #2568 turns it off. Until the carts run that firmware, the relay uses a 15-tick delay.
 
 ## Layout
 

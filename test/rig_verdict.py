@@ -32,6 +32,10 @@ def console(n):
     st["poke"] = re.search(r"^POKE .*", s, re.M)
     st["screen"] = "\n".join(re.findall(r"^SCR\s+\d+ (.*)$", s, re.M))
     st["sim"] = {int(t): h for t, h in re.findall(r"^SIM (\d+) (\S+)$", s, re.M)}
+    # the tick rate: (t, tick, NET_FRAMES) from every STAT line
+    st["rate"] = [(float(t), int(tk), int(nf)) for t, tk, nf in
+                  re.findall(r"^(?:STAT|FINAL) t=([\d.]+) tick=(\d+) NFR=(\d+)", s, re.M)]
+    st["match_t"] = float(re.search(r"^MATCH t=([\d.]+)", s, re.M).group(1)) if st["match"] else None
     st["opt"] = re.findall(r"^OPT tick (\d+) min/cur/droid0/droid1 (.*)$", s, re.M)
     st["a1"] = re.findall(r"^A1 tick (\d+) (\w\w) score (\S+)$", s, re.M)
     return st
@@ -79,7 +83,38 @@ for n, c in (1, c1), (2, c2):
         print("rig: console %d: %d ANTIC fetches came back stale (cosmetic, firmware before #2563)"
               % (n, c["ALAG"]))
 
-if mode == "rig":
+def rate(c, settle=20.0, tail=15.0):
+    """ticks/s and dropped VBIs/min after the match has run `settle` s, up to
+    `tail` s before the end (the first console to reach RIG_SECS quits a few
+    seconds before the other, which then waits on inputs that never come)"""
+    end = min(p[0] for p in c1["rate"][-1:] + c2["rate"][-1:]) - tail
+    pts = [p for p in c["rate"] if c["match_t"] is not None and c["match_t"] + settle <= p[0] <= end]
+    if len(pts) < 2:
+        return None, None
+    (t0, k0, f0), (t1, k1, f1) = pts[0], pts[-1]
+    frames = (f1 - f0) & 0xFFFF
+    ticks = k1 - k0
+    return ticks / (t1 - t0), (frames - ticks) * 60.0 / (t1 - t0)
+
+
+for n, c in (1, c1), (2, c2):
+    r, d = rate(c)
+    if r is not None:
+        print("rig: console %d: %.2f ticks/s, %.1f dropped frames/min (20 s in to 15 s before the end)" % (n, r, d))
+
+if mode == "rate":
+    min_rate = float(__import__("os").environ.get("WAN_MIN_RATE", "59.5"))
+    max_drop = float(__import__("os").environ.get("WAN_MAX_DROP", "1"))
+    for n, c in (1, c1), (2, c2):
+        r, d = rate(c)
+        need(r is not None, "console %d: too few STAT lines for a rate" % n)
+        if r is not None:
+            need(r >= min_rate, "console %d runs %.2f ticks/s (want >= %.2f)" % (n, r, min_rate))
+            need(d <= max_drop, "console %d drops %.1f frames/min (want <= %.1f)" % (n, d, max_drop))
+        need(c.get("MIS", 0) == 0, "console %d saw a CRC mismatch" % n)
+    need(not mism, "the relay saw %d CRC mismatches" % len(mism))
+    need(len(common) > 10 and not diff, "the SIM hashes differ at %d of %d ticks" % (len(diff), len(common)))
+elif mode == "rig":
     need(c1["final"] and c2["final"], "a console did not finish its run")
     for n, c in (1, c1), (2, c2):
         need(c.get("ACTIVE") == 1 and c.get("DROPPED") == 0, "console %d not active/connected" % n)

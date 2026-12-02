@@ -38,6 +38,14 @@ local ses_last, ses_at = -1, 0
 local frame, started, poked = 0, nil, false
 local last_a1 = -1
 
+local LBL = {}
+if os.getenv("RIG_LBL") then
+  for line in io.lines(os.getenv("RIG_LBL")) do
+    local a, n = line:match("^al%s+(%x+)%s+%.(%S+)")
+    if n then LBL[n] = tonumber(a, 16) end
+  end
+end
+
 local function simhash()
   local h = 2166136261
   for _, r in ipairs(REGIONS) do
@@ -51,12 +59,7 @@ end
 -- FEDLOG=1 (with RIG_LBL): the records fed at every tick, and TRACE
 -- builds' whole-state checksum, for chasing a desync to its first tick
 local SEATREC
-local LBL = {}
 if os.getenv("FEDLOG") == "1" then
-  for line in io.lines(os.getenv("RIG_LBL")) do
-    local a, n = line:match("^al%s+(%x+)%s+%.(%S+)")
-    if n then LBL[n] = tonumber(a, 16) end
-  end
   SEATREC = LBL.SEATREC
   -- the pump: every READ's bytes (when NGOT is written), every INPUT it
   -- stores (when RMT_WM_LO is written, last)
@@ -100,6 +103,13 @@ _G.__fed = A.prog:install_write_tap(STAT + 0x23, STAT + 0x23, "fed", function(of
   end
   if A.rd(STAT + 0x19) == 1 and sim_every > 0 and tick % sim_every == 0 then
     print(string.format("SIM %d %08X", tick, simhash()))
+    if os.getenv("SIM_DUMP") then         -- the cells themselves, to find a difference
+      local t = {}
+      for _, r in ipairs(REGIONS) do
+        for a = r[1], r[1] + r[2] - 1 do t[#t + 1] = string.format("%02X", A.rd(a)) end
+      end
+      print(string.format("SIMD %d %s", tick, table.concat(t)))
+    end
   end
   if shots[tick] then
     shots[tick] = nil
@@ -113,8 +123,9 @@ local function stat(tag)
     t[#t + 1] = string.format("%s=%02X", n, A.rd(STAT + i - 1))
   end
   local tick = A.rd(STAT + 5) + 256 * A.rd(STAT + 6)
-  print(string.format("%s t=%.1f tick=%d %s A1=%02X SCORE=%d-%d GUARD=%d LAG=%d ALAG=%d SPLOW=%03X", tag,
-    A.now(), tick, table.concat(t, " "), A.rd(0xA1), A.rd(0x23DC), A.rd(0x33DC),
+  print(string.format("%s t=%.1f tick=%d NFR=%d %s A1=%02X SCORE=%d-%d GUARD=%d LAG=%d ALAG=%d SPLOW=%03X", tag,
+    A.now(), tick, A.rd(STAT + 0x20) + 256 * A.rd(STAT + 0x21), table.concat(t, " "), A.rd(0xA1),
+    A.rd(0x23DC), A.rd(0x33DC),
     G and G.count() or -1, L and L.lagged() or -1, L and L.antic() or -1, G and G.splow() or 0))
 end
 

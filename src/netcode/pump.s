@@ -57,7 +57,11 @@ PUMP_RMAX       = 48            ; bytes per READ
 :
         jsr     MB_POLL
         bcs     @done
-        ; still out: give up on it after PUMP_TMO frames
+        lda     PUMP_PN         ; (telemetry: steps it takes)
+        cmp     #$FF
+        beq     :+
+        inc     PUMP_PN
+:       ; still out: give up on it after PUMP_TMO frames
         lda     NET_FRAMES
         sec
         sbc     PUMP_T0
@@ -73,7 +77,8 @@ PUMP_RMAX       = 48            ; bytes per READ
         inc     DIAG_TMO
 :       jmp     ::PUMP_NEXT     ; a WRITE that timed out is sent again
 @out:   rts
-@done:  lda     PUMP_ST
+@done:  jsr     TM_DONE
+        lda     PUMP_ST
         cmp     #PUMP_WRITE
         beq     @wdone
         cmp     #PUMP_STATUS
@@ -173,6 +178,8 @@ PUMP_RMAX       = 48            ; bytes per READ
 ; PUMP_GO -- launch what is built; A = the state to wait in.
 .proc PUMP_GO
         sta     PUMP_ST
+        lda     #0
+        sta     PUMP_PN
         jsr     MB_LAUNCH
         lda     NET_FRAMES
         sta     PUMP_T0
@@ -309,7 +316,10 @@ PUMP_RMAX       = 48            ; bytes per READ
         cmp     #FT_PEER_LEFT
         bne     :+
         jmp     @pl
-:       clc                     ; PONG and friends
+:       cmp     #FT_PONG
+        bne     :+
+        jmp     TM_PONG
+:       clc                     ; and friends
         rts
 @input: ; tick_lo tick_hi rec[3]. The watermark only moves forward: stale
         ; frames (pre-resync leftovers, duplicates) are dropped.
@@ -424,5 +434,39 @@ SKIP_MAX:
 .proc TXQ_COMMIT
         lda     TXQ_PW
         sta     TXQ_WR
+        rts
+.endproc
+
+; TM_DONE -- the pump saw a transaction finish (telemetry). Keeps nothing
+; but X and Y.
+.proc TM_DONE
+        lda     TM_TX
+        cmp     #$FF
+        beq     :+
+        inc     TM_TX
+:       lda     PUMP_PN
+        bne     :+
+        lda     TM_FAST
+        cmp     #$FF
+        beq     @out
+        inc     TM_FAST
+        rts
+:       cmp     TM_SMAX
+        bcc     @out
+        sta     TM_SMAX
+@out:   rts
+.endproc
+
+; TM_PONG -- the relay answered: the telemetry PING's round trip. C clear.
+.proc TM_PONG
+        lda     PING_OUT
+        beq     @out
+        lda     NET_FRAMES
+        sec
+        sbc     PING_T0
+        sta     TM_RTT
+        lda     #0
+        sta     PING_OUT
+@out:   clc
         rts
 .endproc

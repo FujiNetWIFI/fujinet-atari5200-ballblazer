@@ -14,8 +14,14 @@ sys.path.insert(0, __import__('os').path.dirname(__file__))
 from m0_report import parse, ranges
 
 GAP = 6
-# never the sim's, whatever the profile says
-EXCLUDE = set(range(0x0100, 0x0200)) | {0x0C, 0x20, 0xB3, 0xB4, 0xB5} | set(range(0xA4, 0xB3))
+# never the sim's, whatever the profile says. $FE/$FF: the logic only ever
+# uses them as scratch, written before read (the sound engine's stream
+# pointer, reloaded from $13DC each time; the math at $A45A), so they carry
+# nothing from one tick to the next. The netcode borrows them as ZP_PTR, and
+# the pump puts back the value it saved, older than a logic frame that a VBI
+# may nest inside its second step: in the CRC that dead value could differ.
+EXCLUDE = set(range(0x0100, 0x0200)) | {0x0C, 0x20, 0xB3, 0xB4, 0xB5, 0xFE, 0xFF} | \
+    set(range(0xA4, 0xB3))
 # the sim's although the stock profile cannot show it (patched cells)
 INCLUDE = {0xB6, 0xB7, 0xB8, 0xE0, 0xF0}
 

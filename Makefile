@@ -39,7 +39,7 @@ SRCS := src/main.s src/bank.s src/boot.s src/defs.inc src/vars.inc src/bb.cfg \
         tools/patches.py tools/build_rom.py tools/check_patch.py tools/checkrom.py
 
 .PHONY: all verify-org reloc reloc-equiv hook run-hook profile relay clean FORCE det lag \
-        rig lobby m4 peerleft fullgame play ladder shots
+        rig lobby m4 peerleft fullgame play ladder shots wan
 all: $(BUILD)/bb_net.a52
 
 $(BUILD):
@@ -179,6 +179,24 @@ fullgame: $(BUILD)/bb_full1.a52 $(BUILD)/bb_full2.a52 relay
 	    RIG_PORT=$(RIG_PORT) GAME_APPKEY=$(GAME_APPKEY) test/run_rig.sh
 	RIG=$(BUILD)/rigfulla IMG1=$(abspath $(BUILD)/bb_full1.a52) IMG2=$(abspath $(BUILD)/bb_full2.a52) \
 	    RIG_SECS=240 RIG_MODE=full RIG_GUARD=1 CARTLAG=2 SYSTEM=a5200a \
+	    RIG_PORT=$(RIG_PORT) GAME_APPKEY=$(GAME_APPKEY) test/run_rig.sh
+
+# the rig over an internet-like path to the relay (netem: about the user's
+# 42-50 ms round trip, with jitter): both consoles must hold 60 ticks/s
+# (WAN_MIN_RATE after the first 20 s) with at most WAN_MAX_DROP dropped
+# frames a minute. WAN_DELAY is the input delay the relay hands out;
+# FNPC_DIST picks the fujinet-pc build (with or without TCP_NODELAY).
+# Needs sch_netem loaded (sudo modprobe sch_netem).
+WAN_NETEM    ?= delay 25ms 4ms distribution normal
+WAN_DELAY    ?= 10
+WAN_MIN_RATE ?= 59.5
+WAN_MAX_DROP ?= 1
+WAN_RIG      ?= $(BUILD)/rigwan
+WAN_IMG      ?= bb_rig
+wan: $(BUILD)/$(WAN_IMG)1.a52 $(BUILD)/$(WAN_IMG)2.a52 relay
+	RIG=$(abspath $(WAN_RIG)) RIG_MODE=rate RIG_SECS=180 RIG_NETEM="$(WAN_NETEM)" \
+	    IMG1=$(abspath $(BUILD)/$(WAN_IMG)1.a52) IMG2=$(abspath $(BUILD)/$(WAN_IMG)2.a52) \
+	    DELAY=$(WAN_DELAY) WAN_MIN_RATE=$(WAN_MIN_RATE) WAN_MAX_DROP=$(WAN_MAX_DROP) \
 	    RIG_PORT=$(RIG_PORT) GAME_APPKEY=$(GAME_APPKEY) test/run_rig.sh
 
 peerleft: $(BUILD)/bb_rig1.a52 $(BUILD)/bb_rig2.a52 relay
