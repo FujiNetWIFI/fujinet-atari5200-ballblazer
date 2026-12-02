@@ -6,12 +6,20 @@
 #                        byte, and every relocated byte is accounted for
 #   make reloc-equiv     the moved engine against the original, call by call
 #   make hook            local-only build + patch audit + cart rules
-#   make lag             the interception proof: START answered d ticks late
 #   make det             determinism A/B: fuzz inputs; B adds dropped frames
 #                        and jitter; every tick's whole-state checksum must
 #                        match; det-neg (the facing fix left out) must fail
 #   make run-hook        the local-only build in a MAME window: must play as stock
 #   make profile         M0: the stock game's RAM and cart map (build/prof.txt)
+#   make lag             the interception proof: START answered d ticks late
+#   make lobby           the relay's FujiNet Lobby registration, against a mock
+#   make rig             2 x fujinet-pc + relay + 2 x MAME, 300 s, cart guard
+#   make m4              desync injection -> detect -> push -> recover
+#   make peerleft        the opponent walks out, both notice-screen branches
+#   make fullgame        a 1-minute game to GAME OVER, both BIOSes, cart lag
+#   make play            two playable consoles side by side on this machine
+#   make shots           README screenshots
+#   make ladder          every gate, in order
 #   make relay           the C relay (server/c)
 
 SRV_HOST    ?= fujinet.online
@@ -31,7 +39,7 @@ SRCS := src/main.s src/bank.s src/boot.s src/defs.inc src/vars.inc src/bb.cfg \
         tools/patches.py tools/build_rom.py tools/check_patch.py tools/checkrom.py
 
 .PHONY: all verify-org reloc reloc-equiv hook run-hook profile relay clean FORCE det lag \
-        rig lobby m4 peerleft fullgame play
+        rig lobby m4 peerleft fullgame play ladder shots
 all: $(BUILD)/bb_net.a52
 
 $(BUILD):
@@ -135,6 +143,20 @@ profile: $(ROM32)
 
 relay:
 	$(MAKE) -C server/c
+
+# every gate, in order
+ladder: verify-org reloc reloc-equiv hook lag det lobby rig m4 peerleft fullgame
+
+# the README's screenshots (docs/screenshots from build/rigshot)
+shots: $(BUILD)/bb_rig1.a52 $(BUILD)/bb_rig2.a52 relay
+	RIG=$(abspath $(BUILD)/rigshot) RIG_MODE=peerleft LEAVE_MODE=clean RIG_SECS=150 LEAVE_SECS=100 \
+	    SHOT_SES=1 SHOT_TICKS=900,2000,4000 RIG_PORT=$(RIG_PORT) GAME_APPKEY=$(GAME_APPKEY) test/run_rig.sh
+	mkdir -p docs/screenshots
+	cp $(BUILD)/rigshot/snap1/session3.png docs/screenshots/lobby.png
+	cp $(BUILD)/rigshot/snap2/session4.png docs/screenshots/matched.png
+	cp $(BUILD)/rigshot/snap1/shot02000.png docs/screenshots/host-tick2000.png
+	cp $(BUILD)/rigshot/snap2/shot02000.png docs/screenshots/guest-tick2000.png
+	cp $(BUILD)/rigshot/snap1/a5200/0000.png docs/screenshots/opponent-left.png
 
 # two playable consoles side by side on this machine (MAME windows)
 play: $(BUILD)/bb_play.a52 relay

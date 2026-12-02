@@ -1,0 +1,79 @@
+# PORTING.md — what this port measured, decided and learned
+
+This is the second Atari 5200 member of the FujiNet netplay family. It assumes the first one's notes and doesn't repeat them:
+- `fujinet-atari5200-realsports-football/PORTING.md` (the mailbox rules, the pots rule, the Lobby's limits, the rig);
+- the INTV and 2600 doctrine those point to.
+
+What follows is only what was new here. The raw measurements are in `spikes/NOTES.md`.
+
+## 1. A full 32K cartridge
+
+- **There is no free mirror.** RealSports Football used 16K of a 32K window; Ballblazer fills `$4000-$BFFF` (96 bytes free).
+- **The mailbox arena is in every bank.** A claimed image (ROM or Super Cart) gets `$B000-$B7FF` as the arena in every bank, and the firmware can't move it. Ballblazer keeps its sound engine and music there.
+- **So: a 128K Super Cart, no firmware change.** The game stays in bank 3 (power-on, where the claim must be). Bank 0 holds the netcode and the moved engine.
+- **Bank 0 must look like bank 3 wherever an interrupt or ANTIC can read while it is mapped.** That set was measured dynamically (`emu/profile.lua`: reads by context, with ANTIC's DMA told apart from the CPU's by the instruction's addressing mode) and statically (`tools/callgraph.py` from the four DLI entries). The two agreed exactly: `$4000-$4C00`, `$599B-$59B9`, `$5E2D-$5E4B`, `$7900-$95DA`. Everything else (logic, physics, droid AI, the intro, the main-thread renderer) is a hole for the netcode, about 19K.
+- **The VBI stub maps the game bank before running the game's VBI,** so only the DLIs and ANTIC ever run with bank 0 mapped. The game's VBI code needs no copy.
+- **Switch only from RAM**, as M.U.L.E. learned: on cart firmware before #2563 the cart serves stale bytes just after a switch. `emu/cartlag.lua` models it. CPU reads never come back stale. ANTIC's charset fetches can, right after a switch outside vertical blank: on old firmware that is one wrong pixel row of the score text for one frame.
+
+## 2. Moving the sound engine
+
+- **The block is `$AEB3-$B9AD`:** the engine body, the music, the init RAM clear, the field generator and three bytes it reads. The effect triggers below it (`$ADB2-$AEB2`) stay, because physics calls them about 20 times a frame. The moved engine calls back into them.
+- **The source is generated from the user's ROM at build time** (`tools/relocate.py`, da65 with `tools/dis/engine.info`). It is the game's code, so it never goes in the repository.
+- **Address pairs built from immediates are the trap.** da65 sees absolute operands but not `lda #$B4 / sta $13DD / lda #$73 / sta $13DC`. There are 7 such pairs inside the block, including a pushed return address `$AEC4`, and 5 in the triggers outside it. `relocate.IMM` lists them.
+- **Proofs, three layers:**
+  1. assembled at `$AEB3` the source is the original, byte for byte;
+  2. assembled at another base, every changed byte is a declared reference (`tools/relocdiff.py`);
+  3. calls recorded in play are replayed on the original code (`tools/m6502.py`, a small 6502 interpreter) and must store and write sound exactly the same (`tools/engine_equiv.py`).
+- **The replay must translate the engine's pointer cells.** The music-stream pointer `$13DC`, the vector `$13DE` and `$FE` hold moved addresses by design.
+- **The reference build** the plan called for (the engine left in place) cannot be built: with the engine where it was, bank 3 has no room for the thunks. The replay replaces it.
+
+## 3. The logic runs in the VBI
+
+- **One tick is one logic frame (`$4CD6`),** 60 a second, run by the VBI or, when the renderer holds its lock `$B4`, by the main thread right after.
+- **The gate never waits.** When the opponent's input isn't there yet, it drops the logic frame exactly as the game drops one that overran: pop the return, `INC $B4`, return. No stalling inside an NMI, no nested-VBI stack growth, and the picture keeps drawing.
+- **The view facing was the one render→logic leak.** The logic steers by `$0C`/`$20`, which the DLIs commit when a rendered frame flips: a time two consoles never agree on.
+  - The logic now reads copies in the only two zero-page bytes nobody uses after init (`$E0`, `$F0`). The gate commits them 3 ticks after the logic asks for a new facing; stock commits 0-2 frames later, 2 most often.
+  - The DLIs keep `$0C`/`$20` for the renderer, unchanged.
+  - Their `DEC $B7` (the view-change whoosh) became `BIT $B7`, and the gate counts instead. A and the flags are dead there, so it's the same size with 2 cycles fewer, only on the rare commit path.
+  - The droid AI reads `$0C,X`, which can't be patched in two bytes. Droids are off in a match.
+- **`det-neg` proves the leak:** without the fix, the A/B test diverges within about 700 ticks.
+- **The sound engine is sim state.** The state machine waits on it (`$13E0`), so its RANDOM reads go through the sim's generator too, and its RAM is in the CRC.
+- **Leftover debug stores into cart space.** `$5E16`, `$62A8` and `$AAA6` each sweep all 128 pages `$40-$BF`. On a claimed cart they would hit the mailbox's register, TX and swap hotspots and the bank switches. They are now NOPs.
+
+## 4. Inputs through the game's own routines
+
+- **Synthetic registers.** Instead of writing the decoded cells, nine operand patches point the game's keypad and stick routines at RAM copies of IRQST, KBCODE, POT0-3 and TRIG0-1. Its debounce, its stick calibration and its activity counter run as stock, on the sim's values.
+- **The keypad is multiplexed.** The game reads one controller's keypad per frame, alternately (`$C4`). A seat's key is fed on the tick that reads its controller.
+  - A key pressed at T with an odd delay lands on the other controller's tick and waits one more. That is why the lag proof uses d = 14, not 15.
+  - In a match the hardware keypad always scans controller 1.
+- **MAME shares one keypad between both controllers**, so a stock key press counts twice there. Through the gate it counts once, as on hardware.
+
+## 5. RAM
+
+- **Page 2** (`$021C-$02FF`) is the only RAM the game never clears. It holds the RAM stubs, the STAT block and the session's result.
+- **`$098A-$0AFF`** (cleared at init, then never touched) holds the rings and the queues. The tails `$xxC6-$xxFF` of the field-row pages `$1A-$2F` hold the frame buffer and the CRC records. ANTIC never fetches them and the CPU never touches them.
+- **Avoid pages `$10-$19` and `$30-$3B`:** ANTIC reads all of them.
+- **The game uses `$04` as its own variable.** That is the BIOS's attract counter, so our screens must clear it or the BIOS dims them.
+
+## 6. Bugs this port hit
+
+- **A quadratic CRC fold.** Re-locating the region for each region folded cost 28K cycles, enough to drop logic frames. Walk the regions in order. The logic runs in the visible frame, where the DLI kernels take most of each scanline: per-tick work costs about 3x its cycles, so the CRC is folded over 16 ticks.
+- **The pump starved its own reads.** "WRITE whenever anything is queued" with an INPUT every tick meant STATUS ran a third as often as WRITE. A WRITE is now always followed by a STATUS.
+- **One mailbox step a frame was too slow.** A second step after the game's VBI body sends the input the gate just queued in the same frame. A reply that comes back in time buys a second transaction.
+- **A LOBBY frame after START.** A LIST sent just before the match was answered after it, and the in-game parser misread the reply. It is now drained.
+- **The gate clobbered the pump.** A VBI landing in the pump's second step ran a logic frame whose gate overwrote the scratch cells the parser was using. Frames were lost, then a desync, one run in three. Each side now saves what the other uses.
+- **A ring smaller than the delay.** The local ring has 16 slots, so d = 16 wrote the slot it was about to read. d is clamped to 15.
+- **Stale test images.** The Makefile didn't track variant flags. Each variant now has a flags stamp.
+
+## 7. Numbers
+
+| What | Value |
+|---|---|
+| Tick | 1 logic frame (60 Hz) |
+| Default delay | d = 10 (167 ms); the relay's `--delay` sets it, the ROM accepts 1-15 |
+| Pipeline latency (rig, loopback) | about 3-4 ticks: the host sees the guest's input 6-7 ticks ahead with d = 10 |
+| CRC | every 64 ticks over 434 bytes, folded over 16 gates |
+| Resync image | 434 bytes (the sim's RAM, the generator, the facing counters) in 24-byte chunks; the guest held 21 frames in `make m4` |
+| Moved engine | 2,811 bytes; 55 relocated operands, 12 immediate pairs |
+| Netcode | about 8K in bank 0, 187 bytes of thunks in bank 3, 62 bytes shared, 132 bytes of RAM stubs |
+| Stack | 44 bytes at the deepest (rig, cart guard) |

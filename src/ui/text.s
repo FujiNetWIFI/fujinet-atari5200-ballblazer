@@ -26,6 +26,8 @@ UI_DL:  .byte   $70, $70, $70
         sta     POKEY_IRQEN
         sta     POKEY_AUDCTL
         sta     B_CRITIC
+        sta     B_ATRACT        ; the game used $04 as its own: the BIOS
+                                ;   would take it for attract mode
         ldx     #7
 :       sta     POKEY_AUDF1,x   ; silence
         dex

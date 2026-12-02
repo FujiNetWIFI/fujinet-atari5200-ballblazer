@@ -1057,7 +1057,9 @@ FZ_KEYS:
         sta     UI_COL
         lda     DIAG_ERR
         jsr     UI_HEX2
-@spin:  lda     SES_KEY
+@spin:  lda     #0              ; no attract-mode dimming while it waits
+        sta     B_ATRACT
+        lda     SES_KEY
         cmp     #BK_RESET
         bne     @spin
         jmp     NET_COLD
